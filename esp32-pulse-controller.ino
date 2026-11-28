@@ -715,6 +715,36 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   } else if (cmd == "SAVE") {
     saveConfig();
     Serial.println(">>> MQTT SAVED");
+  } else if (cmd.startsWith("WIFI:")) {
+    String q = cmd.substring(5);
+    if (q == "CLEAR") {
+      staSsid = "";
+      staPass = "";
+      prefs.begin("powerctrl", false);
+      prefs.putString("staSsid", staSsid);
+      prefs.putString("staPass", staPass);
+      prefs.end();
+      publishMqttStatus();
+      mqtt.disconnect();
+      WiFi.disconnect(false, true);
+      WiFi.mode(WIFI_AP);
+      mdnsStarted = false;
+      Serial.println(">>> MQTT WIFI CLEARED");
+      return;
+    }
+    int sep = q.indexOf('\n');
+    if (sep > 0) {
+      staSsid = q.substring(0, sep);
+      staPass = q.substring(sep + 1);
+      prefs.begin("powerctrl", false);
+      prefs.putString("staSsid", staSsid);
+      prefs.putString("staPass", staPass);
+      prefs.end();
+      WiFi.mode(WIFI_AP_STA);
+      WiFi.begin(staSsid.c_str(), staPass.c_str());
+      mdnsStarted = false;
+      Serial.printf(">>> MQTT WIFI SET: %s\n", staSsid.c_str());
+    }
   } else if (cmd.startsWith("SET:")) {
     String q = cmd.substring(4);
     int start = 0;

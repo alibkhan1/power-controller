@@ -18,7 +18,8 @@
   .row:last-child{margin-bottom:0}
   label{font-size:0.9em;color:#cbd5e1}
   input[type=number]{width:110px;padding:8px 10px;border:1px solid #3a3d4a;border-radius:8px;background:#0f1117;color:#e0e0e0;font-size:0.95em;text-align:right;font-family:monospace}
-  input[type=number]:focus{outline:none;border-color:#60a5fa}
+  input[type=number]:focus,.txt-in:focus{outline:none;border-color:#60a5fa}
+  .txt-in{width:165px;padding:8px 10px;border:1px solid #3a3d4a;border-radius:8px;background:#0f1117;color:#e0e0e0;font-size:0.9em}
   .btn-group{display:flex;gap:10px;margin-top:12px}
   button{flex:1;padding:13px;border:none;border-radius:10px;font-size:1em;font-weight:600;cursor:pointer;transition:all 0.15s}
   button:disabled{background:#252836 !important;color:#64748b !important;cursor:not-allowed;opacity:0.65}
@@ -36,6 +37,7 @@
   .btn-pause.paused:hover:not(:disabled){background:#16a34a}
   .btn-save{background:#334155;color:#e2e8f0;flex:0.55}
   .btn-save:hover:not(:disabled){background:#475569}
+  .btn-sm{padding:9px 12px;font-size:0.88em;border-radius:8px}
   .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .stat{background:#0f1117;border-radius:8px;padding:12px;text-align:center}
   .stat .num{font-size:1.25em;font-weight:700;color:#60a5fa;font-family:monospace}
@@ -94,6 +96,23 @@
   </div>
 
   <div class="toast" id="toast"></div>
+
+  <div class="card" style="margin-top:6px">
+    <h2>Wi-Fi Network <span class="badge" id="wifiBadge">Offline</span></h2>
+    <div class="timing" id="wifiInfo" style="margin-top:0;margin-bottom:12px">First-time setup: connect to ESP32-PulseCtrl (192.168.4.1)</div>
+    <div class="row">
+      <label for="staSsid">Home / Hotspot Name (2.4 GHz)</label>
+      <input type="text" class="txt-in" id="staSsid" placeholder="SSID">
+    </div>
+    <div class="row">
+      <label for="staPass">Password</label>
+      <input type="password" class="txt-in" id="staPass" placeholder="Password">
+    </div>
+    <div class="btn-group" style="margin-top:10px">
+      <button class="btn-sched btn-sm" id="wifiSaveBtn" onclick="saveWifi()" disabled>Connect &amp; Save</button>
+      <button class="btn-save btn-sm" id="wifiClearBtn" style="flex:0.5" onclick="clearWifi()" disabled>Clear</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -246,6 +265,21 @@ function saveSettings() {
   showToast('Save command sent');
 }
 
+function saveWifi() {
+  const s = document.getElementById('staSsid').value.trim();
+  const p = document.getElementById('staPass').value;
+  if (!s) { showToast('Enter a Wi-Fi name', true); return; }
+  sendCmd('WIFI:' + s + '\n' + p);
+  showToast('Sent Wi-Fi: ' + s);
+}
+
+function clearWifi() {
+  sendCmd('WIFI:CLEAR');
+  document.getElementById('staSsid').value = '';
+  document.getElementById('staPass').value = '';
+  showToast('Cleared Wi-Fi');
+}
+
 function applyStatusData(d) {
   if (!d || typeof d.relayOn === 'undefined') return;
   schedRunning = !!d.schedRunning;
@@ -256,6 +290,7 @@ function applyStatusData(d) {
     offMinEl.value   = d.offMin;
     repeatEl.value   = d.limit;
     autoStopEl.value = d.autoStopMin;
+    if (d.staSsid) document.getElementById('staSsid').value = d.staSsid;
     updatePreview();
   }
 
@@ -296,6 +331,18 @@ function applyStatusData(d) {
   document.getElementById('manOffBtn').disabled = (!d.relayOn && !d.schedRunning);
   document.getElementById('schedBtn').disabled  = false;
   document.getElementById('saveBtn').disabled   = false;
+  document.getElementById('wifiSaveBtn').disabled  = false;
+  document.getElementById('wifiClearBtn').disabled = false;
+
+  const wBadge = document.getElementById('wifiBadge');
+  const wInfo  = document.getElementById('wifiInfo');
+  if (d.staConnected && d.staIp) {
+    wBadge.textContent = 'Connected';
+    wInfo.textContent = 'Wi-Fi: ' + (d.staSsid || 'Connected') + ' (' + d.staIp + ')';
+  } else {
+    wBadge.textContent = 'Offline';
+    wInfo.textContent = 'First-time setup: connect to ESP32-PulseCtrl (192.168.4.1)';
+  }
 
   const sBtn = document.getElementById('schedBtn');
   sBtn.textContent = schedRunning ? '\u23F9 Stop' : '\u25B6 Start';
