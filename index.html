@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Power Controller</title>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Segoe UI',system-ui,sans-serif;background:#0f1117;color:#e0e0e0;min-height:100vh;display:flex;justify-content:center;padding:18px}
+  .container{max-width:460px;width:100%}
+  h1{text-align:center;font-size:1.4em;margin-bottom:4px;color:#60a5fa}
+  .sub{text-align:center;font-size:0.8em;color:#7c8598;margin-bottom:18px}
+  .card{background:#1a1d27;border:1px solid #2a2d3a;border-radius:12px;padding:18px;margin-bottom:14px}
+  .card h2{font-size:0.95em;color:#94a3b8;margin-bottom:14px;border-bottom:1px solid #2a2d3a;padding-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+  .badge{font-size:0.75em;background:#0f1117;color:#60a5fa;padding:2px 8px;border-radius:999px;border:1px solid #2a2d3a;font-family:monospace}
+  .row{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:10px}
+  .row:last-child{margin-bottom:0}
+  label{font-size:0.9em;color:#cbd5e1}
+  input[type=number]{width:110px;padding:8px 10px;border:1px solid #3a3d4a;border-radius:8px;background:#0f1117;color:#e0e0e0;font-size:0.95em;text-align:right;font-family:monospace}
+  input[type=number]:focus{outline:none;border-color:#60a5fa}
+  .btn-group{display:flex;gap:10px;margin-top:12px}
+  button{flex:1;padding:13px;border:none;border-radius:10px;font-size:1em;font-weight:600;cursor:pointer;transition:all 0.15s}
+  button:disabled{background:#252836 !important;color:#64748b !important;cursor:not-allowed;opacity:0.65}
+  .btn-on{background:#22c55e;color:#000}
+  .btn-on:hover:not(:disabled){background:#16a34a}
+  .btn-off{background:#ef4444;color:#fff}
+  .btn-off:hover:not(:disabled){background:#dc2626}
+  .btn-sched{background:#3b82f6;color:#fff}
+  .btn-sched:hover:not(:disabled){background:#2563eb}
+  .btn-sched.running{background:#ef4444;color:#fff}
+  .btn-sched.running:hover:not(:disabled){background:#dc2626}
+  .btn-pause{background:#f59e0b;color:#000;flex:0.75}
+  .btn-pause:hover:not(:disabled){background:#d97706}
+  .btn-pause.paused{background:#22c55e;color:#000}
+  .btn-pause.paused:hover:not(:disabled){background:#16a34a}
+  .btn-save{background:#334155;color:#e2e8f0;flex:0.55}
+  .btn-save:hover:not(:disabled){background:#475569}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .stat{background:#0f1117;border-radius:8px;padding:12px;text-align:center}
+  .stat .num{font-size:1.25em;font-weight:700;color:#60a5fa;font-family:monospace}
+  .stat .lbl{font-size:0.74em;color:#7c8598;margin-top:4px}
+  .timing{font-family:monospace;font-size:0.83em;color:#94a3b8;text-align:center;margin-top:10px;padding:9px;background:#0f1117;border-radius:8px}
+  .toast{text-align:center;font-size:0.85em;color:#22c55e;min-height:20px;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>&#9889; Power Controller</h1>
+  <p class="sub">Remote Web Control &bull; <span id="connDisp">Connecting to broker...</span></p>
+
+  <div class="card">
+    <h2>Status <span class="badge" id="modeBadge">Waiting...</span></h2>
+    <div class="stats">
+      <div class="stat"><div class="num" id="relayState">-</div><div class="lbl">Power Output</div></div>
+      <div class="stat"><div class="num" id="phaseRem">-</div><div class="lbl">Next Switch</div></div>
+      <div class="stat"><div class="num" id="cycleCount">-</div><div class="lbl">Cycles Done</div></div>
+      <div class="stat"><div class="num" id="uptime">-</div><div class="lbl">Run Time</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>1. Manual Power (ON / OFF)</h2>
+    <div class="btn-group" style="margin-top:0">
+      <button class="btn-on" id="manOnBtn" onclick="setManual(1)" disabled>&#9889; Turn ON</button>
+      <button class="btn-off" id="manOffBtn" onclick="setManual(0)" disabled>&#9209; Turn OFF</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Timed Schedule (Minutes)</h2>
+    <div class="row">
+      <label for="onMin">ON duration (min)</label>
+      <input type="number" id="onMin" value="5" min="0.05" max="1440" step="any">
+    </div>
+    <div class="row">
+      <label for="offMin">OFF duration (min)</label>
+      <input type="number" id="offMin" value="5" min="0.05" max="1440" step="any">
+    </div>
+    <div class="row">
+      <label for="repeatLimit">Total cycles (0 = &infin;)</label>
+      <input type="number" id="repeatLimit" value="0" min="0" max="100000">
+    </div>
+    <div class="row">
+      <label for="autoStopMin">Auto-stop timer (min, 0 = off)</label>
+      <input type="number" id="autoStopMin" value="0" min="0" max="1440">
+    </div>
+    <div class="timing" id="schedSummary">ON 5 min &rarr; OFF 5 min &rarr; Repeat forever</div>
+    <div class="btn-group">
+      <button class="btn-sched" id="schedBtn" onclick="toggleSchedule()" disabled>&#9654; Start</button>
+      <button class="btn-pause" id="pauseBtn" onclick="togglePause()" disabled>&#9208; Pause</button>
+      <button class="btn-save" id="saveBtn" onclick="saveSettings()" disabled>&#128190; Save</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+const PREFIX     = 'pulse-ctrl-7e3a9b21';
+const CMD_TOPIC  = PREFIX + '/cmd';
+const STS_TOPIC  = PREFIX + '/status';
+const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+
+const onMinEl      = document.getElementById('onMin');
+const offMinEl     = document.getElementById('offMin');
+const repeatEl     = document.getElementById('repeatLimit');
+const autoStopEl   = document.getElementById('autoStopMin');
+const schedSummary = document.getElementById('schedSummary');
+const toastEl      = document.getElementById('toast');
+const connDisp     = document.getElementById('connDisp');
+
+let schedRunning = false;
+let initialized  = false;
+let brokerReady  = false;
+let debounceT    = null;
+
+function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+function fmtSec(s) {
+  const sec = Math.max(0, Math.floor(s));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const r = sec % 60;
+  if (h > 0) return h + 'h ' + m + 'm ' + r + 's';
+  if (m > 0) return m + 'm ' + r + 's';
+  return r + 's';
+}
+
+function showToast(msg, isErr) {
+  toastEl.textContent = msg;
+  toastEl.style.color = isErr ? '#ef4444' : '#22c55e';
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { toastEl.textContent = ''; }, 2400);
+}
+
+function getFormValues() {
+  let onM = parseFloat(onMinEl.value);
+  if (!Number.isFinite(onM)) onM = 5;
+  onM = clamp(onM, 0.05, 1440);
+
+  let offM = parseFloat(offMinEl.value);
+  if (!Number.isFinite(offM)) offM = 5;
+  offM = clamp(offM, 0.05, 1440);
+
+  let rep = parseInt(repeatEl.value, 10);
+  if (!Number.isFinite(rep)) rep = 0;
+  rep = clamp(rep, 0, 100000);
+
+  let am = parseInt(autoStopEl.value, 10);
+  if (!Number.isFinite(am)) am = 0;
+  am = clamp(am, 0, 1440);
+
+  return { onM, offM, rep, am };
+}
+
+function updatePreview() {
+  const v = getFormValues();
+  const repTxt = v.rep > 0 ? (v.rep + ' cycle' + (v.rep > 1 ? 's' : '')) : 'Repeat forever';
+  schedSummary.textContent = 'ON ' + v.onM + ' min \u2192 OFF ' + v.offM + ' min (' + repTxt + ')';
+}
+
+function buildSetCmd() {
+  const v = getFormValues();
+  return 'SET:on=' + v.onM + '&off=' + v.offM + '&limit=' + v.rep + '&automin=' + v.am;
+}
+
+const client = mqtt.connect(BROKER_URL, {
+  clientId: 'web-pwr-' + Math.random().toString(16).slice(2, 10),
+  clean: true,
+  reconnectPeriod: 2000
+});
+
+function sendCmd(cmd) {
+  if (!brokerReady) { showToast('Not connected to broker', true); return; }
+  client.publish(CMD_TOPIC, cmd);
+}
+
+client.on('connect', () => {
+  brokerReady = true;
+  connDisp.textContent = 'Broker Connected (Waiting for Arduino...)';
+  connDisp.style.color = '#f59e0b';
+  client.subscribe(STS_TOPIC);
+});
+
+client.on('reconnect', () => {
+  brokerReady = false;
+  connDisp.textContent = 'Reconnecting...';
+  connDisp.style.color = '#f59e0b';
+});
+
+client.on('offline', () => {
+  brokerReady = false;
+  connDisp.textContent = 'Offline';
+  connDisp.style.color = '#ef4444';
+});
+
+client.on('message', (topic, message) => {
+  if (topic !== STS_TOPIC) return;
+  try {
+    const d = JSON.parse(message.toString());
+    connDisp.textContent = 'Arduino Online';
+    connDisp.style.color = '#22c55e';
+    applyStatusData(d);
+  } catch (_) {}
+});
+
+function scheduleApply() {
+  updatePreview();
+  clearTimeout(debounceT);
+  debounceT = setTimeout(() => {
+    if (brokerReady) sendCmd(buildSetCmd());
+  }, 200);
+}
+
+[onMinEl, offMinEl, repeatEl, autoStopEl].forEach(el => {
+  el.addEventListener('change', scheduleApply);
+  el.addEventListener('input', scheduleApply);
+});
+
+function setManual(on) {
+  clearTimeout(debounceT);
+  sendCmd(buildSetCmd());
+  sendCmd('MANUAL:' + on);
+}
+
+function toggleSchedule() {
+  clearTimeout(debounceT);
+  if (schedRunning) {
+    sendCmd('STOP');
+  } else {
+    sendCmd(buildSetCmd());
+    sendCmd('START');
+  }
+}
+
+function togglePause() {
+  clearTimeout(debounceT);
+  sendCmd('PAUSE');
+}
+
+function saveSettings() {
+  clearTimeout(debounceT);
+  sendCmd(buildSetCmd());
+  sendCmd('SAVE');
+  showToast('Save command sent');
+}
+
+function applyStatusData(d) {
+  if (!d || typeof d.relayOn === 'undefined') return;
+  schedRunning = !!d.schedRunning;
+
+  if (!initialized) {
+    initialized = true;
+    onMinEl.value    = d.onMin;
+    offMinEl.value   = d.offMin;
+    repeatEl.value   = d.limit;
+    autoStopEl.value = d.autoStopMin;
+    updatePreview();
+  }
+
+  const rs = document.getElementById('relayState');
+  rs.textContent = d.relayOn ? 'ON' : 'OFF';
+  rs.style.color = d.relayOn ? '#22c55e' : '#ef4444';
+
+  const badge = document.getElementById('modeBadge');
+  if (d.manualOn) {
+    badge.textContent = 'Manual ON';
+    badge.style.color = '#22c55e';
+  } else if (d.schedRunning && d.schedPaused) {
+    badge.textContent = 'Schedule: PAUSED';
+    badge.style.color = '#f59e0b';
+  } else if (d.schedRunning) {
+    badge.textContent = d.inOffPhase ? 'Schedule: OFF Pause' : 'Schedule: ON';
+    badge.style.color = d.inOffPhase ? '#f59e0b' : '#22c55e';
+  } else {
+    badge.textContent = 'Idle';
+    badge.style.color = '#60a5fa';
+  }
+
+  document.getElementById('phaseRem').textContent =
+    d.schedRunning ? (fmtSec(d.phaseRemSec) + (d.schedPaused ? ' (Paused)' : '')) : '-';
+
+  document.getElementById('cycleCount').textContent =
+    d.schedRunning ? (d.limit > 0 ? (d.cycles + ' / ' + d.limit) : String(d.cycles)) : '-';
+
+  if (d.manualOn || d.schedRunning) {
+    let up = fmtSec(d.runtimeSec);
+    if (d.autoStopMin > 0) up += ' / ' + d.autoStopMin + 'm';
+    document.getElementById('uptime').textContent = up;
+  } else {
+    document.getElementById('uptime').textContent = '-';
+  }
+
+  document.getElementById('manOnBtn').disabled  = !!d.manualOn;
+  document.getElementById('manOffBtn').disabled = (!d.relayOn && !d.schedRunning);
+  document.getElementById('schedBtn').disabled  = false;
+  document.getElementById('saveBtn').disabled   = false;
+
+  const sBtn = document.getElementById('schedBtn');
+  sBtn.textContent = schedRunning ? '\u23F9 Stop' : '\u25B6 Start';
+  sBtn.className = 'btn-sched' + (schedRunning ? ' running' : '');
+
+  const pBtn = document.getElementById('pauseBtn');
+  pBtn.disabled = !schedRunning;
+  pBtn.textContent = d.schedPaused ? '\u25B6 Resume' : '\u23F8 Pause';
+  pBtn.className = 'btn-pause' + (d.schedPaused ? ' paused' : '');
+}
+
+updatePreview();
+</script>
+</body>
+</html>
